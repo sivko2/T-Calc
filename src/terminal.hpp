@@ -17,6 +17,11 @@ enum KeyCode
     TK_DOWN,             // Arrow down
     TK_LEFT,             // Arrow left
     TK_RIGHT,            // Arrow right
+    TK_BACKTAB,          // Shift+Tab
+    TK_PAGE_UP,          // Page Up
+    TK_PAGE_DOWN,        // Page Down
+    TK_HOME,             // Home
+    TK_END,              // End
     TK_F8,               // Function key F8
     TK_F9,               // Function key F9
     TK_F10               // Function key F10
@@ -41,6 +46,7 @@ struct InputEvent
     int button = 0;                     // Mouse button (0 = left, 1 = middle, 2 = right, 3 = none)
     bool pressed = false;               // True on mouse press, false on release
     bool motion = false;                // True when the mouse event is a motion event
+    int wheel = 0;                      // Mouse wheel direction (-1 = up, 1 = down, 0 = no wheel)
 };
 
 // Raw-mode terminal with alternate screen, mouse reporting and input decoding

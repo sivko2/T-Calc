@@ -1,5 +1,6 @@
 #include "calculator.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -20,22 +21,112 @@ static const char *const ERROR_INVALID_INPUT_ptr = "Invalid input";
 // Error message for results that are too large
 static const char *const ERROR_OVERFLOW_ptr = "Overflow";
 
+// Error message for undefined results such as tan(90°)
+static const char *const ERROR_UNDEFINED_ptr = "Result is undefined";
+
+// Maximum number of digits in the exponent of an entry
+static const int MAX_EXPONENT_DIGITS = 3;
+
+// Value of pi
+static const double PI = 3.14159265358979323846;
+
+// Largest integer argument for which the factorial is finite
+static const double MAX_FACTORIAL_ARGUMENT = 170.0;
+
+// Tolerance used to detect exact multiples of a quarter turn in trigonometric functions
+static const double QUARTER_TURN_EPSILON = 1e-12;
+
 /*
  * Returns the precedence of a binary operator.
  *
  * Parameters:
  * - op: Operator character.
  *
- * Returns: 2 for multiplication and division, 1 otherwise.
+ * Returns: 4 for power and root, 3 for nPr and nCr, 2 for multiplication, division and modulo, 1 otherwise.
  */
 static int precedence(char op)
 {
-    if (op == '*' || op == '/')
+    if (op == '^' || op == 'r')
+    {
+        return 4;
+    }
+
+    if (op == 'P' || op == 'C')
+    {
+        return 3;
+    }
+
+    if (op == '*' || op == '/' || op == 'm')
     {
         return 2;
     }
 
     return 1;
+}
+
+/*
+ * Tells whether a binary operator is right associative (2 ^ 3 ^ 2 = 2 ^ 9).
+ *
+ * Parameters:
+ * - op: Operator character.
+ *
+ * Returns: True for power and root.
+ */
+static bool isRightAssociative(char op)
+{
+    return op == '^' || op == 'r';
+}
+
+/*
+ * Tells whether a value is a whole number.
+ *
+ * Parameters:
+ * - value: Value to check.
+ *
+ * Returns: True if the value has no fractional part.
+ */
+static bool isInteger(double value)
+{
+    return std::isfinite(value) && std::floor(value) == value;
+}
+
+/*
+ * Computes permutations nPr or combinations nCr.
+ *
+ * Parameters:
+ * - n: Number of items (non-negative integer).
+ * - r: Number of chosen items (integer from 0 to n).
+ * - combination: True for nCr, false for nPr.
+ *
+ * Returns: Result (throws std::runtime_error on invalid input).
+ */
+static double permutations(double n, double r, bool combination)
+{
+    if (!isInteger(n) || !isInteger(r) || n < 0.0 || r < 0.0 || r > n)
+    {
+        throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
+    }
+
+    double result = 1.0;
+
+    if (combination)
+    {
+        double k = std::min(r, n - r);
+
+        for (double index = 1.0; index <= k && std::isfinite(result); index += 1.0)
+        {
+            result = result * (n - k + index) / index;
+        }
+
+        return std::round(result);
+    }
+
+    for (double index = 0.0; index < r && std::isfinite(result); index += 1.0)
+    {
+        result *= n - index;
+    }
+
+    return result;
 }
 
 /*
@@ -107,6 +198,50 @@ static void applyTopOperator(std::vector<double> &values, std::vector<char> &ope
             result = left / right;
             break;
 
+        case 'm':
+            if (right == 0.0)
+            {
+                throw std::runtime_error(ERROR_DIVIDE_BY_ZERO_ptr);
+            }
+
+            result = std::fmod(left, right);
+            break;
+
+        case '^':
+            if (left == 0.0 && right < 0.0)
+            {
+                throw std::runtime_error(ERROR_DIVIDE_BY_ZERO_ptr);
+            }
+
+            result = std::pow(left, right);
+            break;
+
+        case 'r':
+            // Left is the radicand, right is the degree of the root
+            if (right == 0.0)
+            {
+                throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
+            }
+
+            if (left < 0.0 && isInteger(right) && std::fmod(std::fabs(right), 2.0) == 1.0)
+            {
+                result = -std::pow(-left, 1.0 / right);
+            }
+            else
+            {
+                result = std::pow(left, 1.0 / right);
+            }
+
+            break;
+
+        case 'P':
+            result = permutations(left, right, false);
+            break;
+
+        case 'C':
+            result = permutations(left, right, true);
+            break;
+
         default:
             throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
     }
@@ -118,7 +253,8 @@ static void applyTopOperator(std::vector<double> &values, std::vector<char> &ope
  * Creates a calculator in cleared state.
  */
 Calculator::Calculator()
-    : entry("0"), entryIsResult(false), justEvaluated(false), lastValue(0.0), openParens(0)
+    : entry("0"), entryIsResult(false), resultValue(0.0), justEvaluated(false), lastValue(0.0), openParens(0),
+      memory(0.0), memorySet(false), angleMode(AngleMode::Degrees), scientificNotation(false)
 {
 }
 
@@ -144,6 +280,105 @@ std::string Calculator::formatNumber(double value)
 }
 
 /*
+ * Formats a number in scientific notation.
+ *
+ * Parameters:
+ * - value: Number to format.
+ *
+ * Returns: Formatted text, e.g. 1.5e+3.
+ */
+std::string Calculator::formatScientific(double value)
+{
+    if (value == 0.0)
+    {
+        return "0e+0";
+    }
+
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.14e", value);
+    std::string text = buffer;
+    size_t exponentPos = text.find('e');
+    std::string mantissa = text.substr(0, exponentPos);
+    std::string exponent = text.substr(exponentPos + 1);
+
+    if (mantissa.find('.') != std::string::npos)
+    {
+        while (!mantissa.empty() && mantissa.back() == '0')
+        {
+            mantissa.pop_back();
+        }
+
+        if (!mantissa.empty() && mantissa.back() == '.')
+        {
+            mantissa.pop_back();
+        }
+    }
+
+    char sign = exponent[0];
+    std::string digits = exponent.substr(1);
+
+    while (digits.size() > 1 && digits[0] == '0')
+    {
+        digits.erase(0, 1);
+    }
+
+    return mantissa + "e" + sign + digits;
+}
+
+/*
+ * Sets the current entry to a computed value.
+ *
+ * Parameters:
+ * - value: Computed value (kept with full precision).
+ */
+void Calculator::setResult(double value)
+{
+    entry = formatNumber(value);
+    entryIsResult = true;
+    resultValue = value;
+}
+
+/*
+ * Returns the numeric value of the current entry.
+ *
+ * Returns: Entry value (full precision for computed values).
+ */
+double Calculator::entryValue() const
+{
+    if (entryIsResult)
+    {
+        return resultValue;
+    }
+
+    return std::strtod(entry.c_str(), nullptr);
+}
+
+/*
+ * Returns the current value: the entry or the last computed value.
+ *
+ * Returns: Current value.
+ */
+double Calculator::currentValue() const
+{
+    if (!entry.empty())
+    {
+        return entryValue();
+    }
+
+    return lastValue;
+}
+
+/*
+ * Tells whether the current entry is being typed in exponent (EXP) form.
+ *
+ * Returns: True when the entry contains an exponent.
+ */
+bool Calculator::entryHasExponent() const
+{
+    return entry.find('e') != std::string::npos;
+}
+
+/*
  * Prepares state at the start of every input (resets error and result display).
  */
 void Calculator::startInput()
@@ -165,7 +400,7 @@ void Calculator::startInput()
  */
 void Calculator::pushEntry()
 {
-    Token token = { TokenType::Number, std::strtod(entry.c_str(), nullptr), 0 };
+    Token token = { TokenType::Number, entryValue(), 0 };
     tokens.push_back(token);
     entry.clear();
     entryIsResult = false;
@@ -208,6 +443,28 @@ void Calculator::inputDigit(char digit)
         return;
     }
 
+    size_t exponentPos = entry.find('e');
+
+    if (exponentPos != std::string::npos)
+    {
+        int exponentDigits = 0;
+
+        for (size_t index = exponentPos + 1; index < entry.size(); index++)
+        {
+            if (entry[index] >= '0' && entry[index] <= '9')
+            {
+                exponentDigits++;
+            }
+        }
+
+        if (exponentDigits < MAX_EXPONENT_DIGITS)
+        {
+            entry += digit;
+        }
+
+        return;
+    }
+
     int digits = 0;
 
     for (char character : entry)
@@ -222,6 +479,67 @@ void Calculator::inputDigit(char digit)
     {
         entry += digit;
     }
+}
+
+/*
+ * Starts the exponent part of the current entry (EXP), e.g. 1.5e3.
+ */
+void Calculator::inputExponent()
+{
+    startInput();
+
+    if (entryIsResult)
+    {
+        if (entryHasExponent())
+        {
+            return;
+        }
+
+        entryIsResult = false;
+    }
+
+    if (entry.empty())
+    {
+        if (!tokens.empty() && tokens.back().type == TokenType::RightParen)
+        {
+            Token token = { TokenType::Operator, 0.0, '*' };
+            tokens.push_back(token);
+        }
+
+        entry = "1";
+    }
+
+    if (entryHasExponent())
+    {
+        return;
+    }
+
+    if (entry.back() == '.')
+    {
+        entry.pop_back();
+    }
+
+    entry += 'e';
+}
+
+/*
+ * Enters a constant value as the current entry.
+ *
+ * Parameters:
+ * - value: Constant (pi, e, random number or memory).
+ */
+void Calculator::inputConstant(double value)
+{
+    startInput();
+
+    if (entry.empty() && !tokens.empty() && tokens.back().type == TokenType::RightParen)
+    {
+        // Implicit multiplication after a closing parenthesis
+        Token token = { TokenType::Operator, 0.0, '*' };
+        tokens.push_back(token);
+    }
+
+    setResult(value);
 }
 
 /*
@@ -248,7 +566,7 @@ void Calculator::inputDot()
         entry = "0";
     }
 
-    if (entry.find('.') == std::string::npos)
+    if (entry.find('.') == std::string::npos && !entryHasExponent())
     {
         entry += '.';
     }
@@ -282,7 +600,7 @@ void Calculator::inputOperator(char op)
     }
     else if (tokens.back().type == TokenType::LeftParen)
     {
-        if (op == '*' || op == '/')
+        if (op != '+' && op != '-')
         {
             return;
         }
@@ -405,8 +723,7 @@ void Calculator::inputEquals()
 
     if (tokens.empty())
     {
-        entry = formatNumber(lastValue);
-        entryIsResult = true;
+        setResult(lastValue);
 
         return;
     }
@@ -424,8 +741,7 @@ void Calculator::inputEquals()
     {
         double result = evaluateTokens(tokens);
         tokens.clear();
-        entry = formatNumber(result);
-        entryIsResult = true;
+        setResult(result);
         lastValue = result;
         justEvaluated = true;
         history = expression;
@@ -478,7 +794,7 @@ double Calculator::takeOperand()
 {
     if (!entry.empty())
     {
-        return std::strtod(entry.c_str(), nullptr);
+        return entryValue();
     }
 
     if (!tokens.empty() && tokens.back().type == TokenType::RightParen)
@@ -495,49 +811,344 @@ double Calculator::takeOperand()
 }
 
 /*
- * Applies a unary function to the current operand.
+ * Converts an angle in the current angle mode to radians.
  *
  * Parameters:
- * - op: Function to apply.
+ * - value: Angle in the current unit.
+ *
+ * Returns: Angle in radians.
  */
-void Calculator::applyUnary(UnaryOp op)
+double Calculator::toRadians(double value) const
 {
+    switch (angleMode)
+    {
+        case AngleMode::Degrees:
+
+            return value * PI / 180.0;
+
+        case AngleMode::Gradians:
+
+            return value * PI / 200.0;
+
+        case AngleMode::Radians:
+            break;
+    }
+
+    return value;
+}
+
+/*
+ * Converts an angle in radians to the current angle mode.
+ *
+ * Parameters:
+ * - value: Angle in radians.
+ *
+ * Returns: Angle in the current unit.
+ */
+double Calculator::fromRadians(double value) const
+{
+    switch (angleMode)
+    {
+        case AngleMode::Degrees:
+
+            return value * 180.0 / PI;
+
+        case AngleMode::Gradians:
+
+            return value * 200.0 / PI;
+
+        case AngleMode::Radians:
+            break;
+    }
+
+    return value;
+}
+
+/*
+ * Computes sine, cosine or tangent with exact results at multiples of a quarter turn.
+ *
+ * Parameters:
+ * - function: Function::Sin, Function::Cos or Function::Tan.
+ * - value: Angle in the current unit.
+ *
+ * Returns: Result (throws std::runtime_error when undefined).
+ */
+double Calculator::computeTrig(Function function, double value) const
+{
+    // Exact values of sine and cosine at 0, 1, 2 and 3 quarter turns
+    static const double QUARTER_SIN[] = { 0.0, 1.0, 0.0, -1.0 };
+    static const double QUARTER_COS[] = { 1.0, 0.0, -1.0, 0.0 };
+    double quarter = toRadians(value) / (PI / 2.0);
+
+    if (angleMode == AngleMode::Degrees)
+    {
+        quarter = value / 90.0;
+    }
+    else if (angleMode == AngleMode::Gradians)
+    {
+        quarter = value / 100.0;
+    }
+
+    double nearest = std::round(quarter);
+
+    if (std::fabs(nearest) < 1e15 && std::fabs(quarter - nearest) < QUARTER_TURN_EPSILON)
+    {
+        int index = static_cast<int>(std::fmod(std::fmod(nearest, 4.0) + 4.0, 4.0));
+
+        if (function == Function::Sin)
+        {
+            return QUARTER_SIN[index];
+        }
+
+        if (function == Function::Cos)
+        {
+            return QUARTER_COS[index];
+        }
+
+        if (index % 2 == 1)
+        {
+            throw std::runtime_error(ERROR_UNDEFINED_ptr);
+        }
+
+        return 0.0;
+    }
+
+    double radians = toRadians(value);
+
+    if (angleMode == AngleMode::Degrees)
+    {
+        radians = toRadians(std::fmod(value, 360.0));
+    }
+    else if (angleMode == AngleMode::Gradians)
+    {
+        radians = toRadians(std::fmod(value, 400.0));
+    }
+
+    if (function == Function::Sin)
+    {
+        return std::sin(radians);
+    }
+
+    if (function == Function::Cos)
+    {
+        return std::cos(radians);
+    }
+
+    return std::tan(radians);
+}
+
+/*
+ * Computes a unary function.
+ *
+ * Parameters:
+ * - function: Function to compute.
+ * - value: Operand.
+ *
+ * Returns: Result (throws std::runtime_error on errors).
+ */
+double Calculator::computeFunction(Function function, double value) const
+{
+    switch (function)
+    {
+        case Function::Negate:
+
+            return -value;
+
+        case Function::Square:
+
+            return value * value;
+
+        case Function::Cube:
+
+            return value * value * value;
+
+        case Function::SquareRoot:
+            if (value < 0.0)
+            {
+                throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
+            }
+
+            return std::sqrt(value);
+
+        case Function::CubeRoot:
+
+            return std::cbrt(value);
+
+        case Function::Reciprocal:
+            if (value == 0.0)
+            {
+                throw std::runtime_error(ERROR_DIVIDE_BY_ZERO_ptr);
+            }
+
+            return 1.0 / value;
+
+        case Function::Sin:
+
+        case Function::Cos:
+
+        case Function::Tan:
+
+            return computeTrig(function, value);
+
+        case Function::ArcSin:
+            if (value < -1.0 || value > 1.0)
+            {
+                throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
+            }
+
+            return fromRadians(std::asin(value));
+
+        case Function::ArcCos:
+            if (value < -1.0 || value > 1.0)
+            {
+                throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
+            }
+
+            return fromRadians(std::acos(value));
+
+        case Function::ArcTan:
+
+            return fromRadians(std::atan(value));
+
+        case Function::Sinh:
+
+            return std::sinh(value);
+
+        case Function::Cosh:
+
+            return std::cosh(value);
+
+        case Function::Tanh:
+
+            return std::tanh(value);
+
+        case Function::ArcSinh:
+
+            return std::asinh(value);
+
+        case Function::ArcCosh:
+            if (value < 1.0)
+            {
+                throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
+            }
+
+            return std::acosh(value);
+
+        case Function::ArcTanh:
+            if (value <= -1.0 || value >= 1.0)
+            {
+                throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
+            }
+
+            return std::atanh(value);
+
+        case Function::Log10:
+            if (value <= 0.0)
+            {
+                throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
+            }
+
+            return std::log10(value);
+
+        case Function::Pow10:
+
+            return std::pow(10.0, value);
+
+        case Function::Ln:
+            if (value <= 0.0)
+            {
+                throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
+            }
+
+            return std::log(value);
+
+        case Function::Exp:
+
+            return std::exp(value);
+
+        case Function::Log2:
+            if (value <= 0.0)
+            {
+                throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
+            }
+
+            return std::log2(value);
+
+        case Function::Pow2:
+
+            return std::exp2(value);
+
+        case Function::Factorial:
+            if (isInteger(value) && value < 0.0)
+            {
+                throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
+            }
+
+            if (value > MAX_FACTORIAL_ARGUMENT + 1.0)
+            {
+                throw std::runtime_error(ERROR_OVERFLOW_ptr);
+            }
+
+            if (isInteger(value))
+            {
+                double result = 1.0;
+
+                for (double factor = 2.0; factor <= value; factor += 1.0)
+                {
+                    result *= factor;
+                }
+
+                return result;
+            }
+
+            // Gamma function extends the factorial to real numbers
+            return std::tgamma(value + 1.0);
+
+        case Function::Abs:
+
+            return std::fabs(value);
+
+        case Function::Floor:
+
+            return std::floor(value);
+
+        case Function::Ceil:
+
+            return std::ceil(value);
+    }
+
+    throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
+}
+
+/*
+ * Applies a unary function to the current value.
+ *
+ * Parameters:
+ * - function: Function to apply.
+ */
+void Calculator::applyFunction(Function function)
+{
+    if (function == Function::Negate)
+    {
+        negate();
+
+        return;
+    }
+
+    startInput();
+
     try
     {
         double value = takeOperand();
-        double result = 0.0;
+        double result = computeFunction(function, value);
 
-        switch (op)
+        // Avoid showing -0
+        if (result == 0.0)
         {
-            case UnaryOp::Negate:
-                result = -value;
-                break;
-
-            case UnaryOp::Square:
-                result = value * value;
-                break;
-
-            case UnaryOp::SquareRoot:
-                if (value < 0.0)
-                {
-                    throw std::runtime_error(ERROR_INVALID_INPUT_ptr);
-                }
-
-                result = std::sqrt(value);
-                break;
-
-            case UnaryOp::Reciprocal:
-                if (value == 0.0)
-                {
-                    throw std::runtime_error(ERROR_DIVIDE_BY_ZERO_ptr);
-                }
-
-                result = 1.0 / value;
-                break;
+            result = 0.0;
         }
 
-        entry = formatNumber(checkFinite(result));
-        entryIsResult = true;
+        setResult(checkFinite(result));
     }
     catch (const std::exception &error)
     {
@@ -546,7 +1157,7 @@ void Calculator::applyUnary(UnaryOp op)
 }
 
 /*
- * Changes the sign of the current value (+/-).
+ * Changes the sign of the current value (+/-), or of the exponent while typing it.
  */
 void Calculator::negate()
 {
@@ -554,6 +1165,23 @@ void Calculator::negate()
 
     if (!entry.empty() && !entryIsResult)
     {
+        size_t exponentPos = entry.find('e');
+
+        if (exponentPos != std::string::npos)
+        {
+            // Toggle the sign of the exponent
+            if (exponentPos + 1 < entry.size() && entry[exponentPos + 1] == '-')
+            {
+                entry.erase(exponentPos + 1, 1);
+            }
+            else
+            {
+                entry.insert(exponentPos + 1, "-");
+            }
+
+            return;
+        }
+
         // Toggle the sign of the number being typed
         if (entry[0] == '-')
         {
@@ -567,7 +1195,14 @@ void Calculator::negate()
         return;
     }
 
-    applyUnary(UnaryOp::Negate);
+    try
+    {
+        setResult(-takeOperand());
+    }
+    catch (const std::exception &error)
+    {
+        setError(error.what());
+    }
 }
 
 /*
@@ -575,8 +1210,7 @@ void Calculator::negate()
  */
 void Calculator::square()
 {
-    startInput();
-    applyUnary(UnaryOp::Square);
+    applyFunction(Function::Square);
 }
 
 /*
@@ -584,8 +1218,7 @@ void Calculator::square()
  */
 void Calculator::squareRoot()
 {
-    startInput();
-    applyUnary(UnaryOp::SquareRoot);
+    applyFunction(Function::SquareRoot);
 }
 
 /*
@@ -593,8 +1226,7 @@ void Calculator::squareRoot()
  */
 void Calculator::reciprocal()
 {
-    startInput();
-    applyUnary(UnaryOp::Reciprocal);
+    applyFunction(Function::Reciprocal);
 }
 
 /*
@@ -647,8 +1279,7 @@ void Calculator::percent()
             }
         }
 
-        entry = formatNumber(checkFinite(result));
-        entryIsResult = true;
+        setResult(checkFinite(result));
     }
     catch (const std::exception &error)
     {
@@ -764,7 +1395,8 @@ double Calculator::evaluateTokens(const std::vector<Token> &list)
 
             case TokenType::Operator:
                 while (!operators.empty() && operators.back() != '('
-                    && precedence(operators.back()) >= precedence(token.op))
+                    && (precedence(operators.back()) > precedence(token.op)
+                        || (precedence(operators.back()) == precedence(token.op) && !isRightAssociative(token.op))))
                 {
                     applyTopOperator(values, operators);
                 }
@@ -837,6 +1469,14 @@ std::string Calculator::tokensToString(const std::vector<Token> &list)
                 {
                     text += "÷";
                 }
+                else if (token.op == 'r')
+                {
+                    text += "yroot";
+                }
+                else if (token.op == 'm')
+                {
+                    text += "mod";
+                }
                 else
                 {
                     text += token.op;
@@ -895,12 +1535,19 @@ std::string Calculator::getDisplayText() const
         return errorText;
     }
 
-    if (!entry.empty())
+    if (!entry.empty() && !entryIsResult)
     {
         return entry;
     }
 
-    return formatNumber(lastValue);
+    double value = entry.empty() ? lastValue : resultValue;
+
+    if (scientificNotation)
+    {
+        return formatScientific(value);
+    }
+
+    return formatNumber(value);
 }
 
 /*
@@ -921,4 +1568,168 @@ bool Calculator::hasError() const
 int Calculator::getOpenParens() const
 {
     return openParens;
+}
+
+
+/*
+ * Stores the current value into memory (MS).
+ */
+void Calculator::memoryStore()
+{
+    if (hasError())
+    {
+        return;
+    }
+
+    memory = currentValue();
+    memorySet = true;
+
+    if (!entry.empty())
+    {
+        // Typing after a memory operation starts a new number
+        setResult(entryValue());
+    }
+}
+
+/*
+ * Clears the memory (MC).
+ */
+void Calculator::memoryClear()
+{
+    memory = 0.0;
+    memorySet = false;
+}
+
+/*
+ * Recalls the memory value as the current entry (MR).
+ */
+void Calculator::memoryRecall()
+{
+    inputConstant(memory);
+}
+
+/*
+ * Adds the current value to memory (M+), or subtracts it (M-).
+ *
+ * Parameters:
+ * - subtract: True for M-, false for M+.
+ */
+void Calculator::memoryAdd(bool subtract)
+{
+    if (hasError())
+    {
+        return;
+    }
+
+    double value = currentValue();
+    double result = subtract ? memory - value : memory + value;
+
+    if (!std::isfinite(result))
+    {
+        setError(ERROR_OVERFLOW_ptr);
+
+        return;
+    }
+
+    memory = result;
+    memorySet = true;
+
+    if (!entry.empty())
+    {
+        setResult(entryValue());
+    }
+}
+
+/*
+ * Tells whether a value is stored in memory.
+ *
+ * Returns: True when memory holds a value.
+ */
+bool Calculator::hasMemory() const
+{
+    return memorySet;
+}
+
+/*
+ * Returns the stored memory value.
+ *
+ * Returns: Memory value (0 when empty).
+ */
+double Calculator::getMemory() const
+{
+    return memory;
+}
+
+/*
+ * Switches to the next angle mode (DEG, RAD, GRAD).
+ */
+void Calculator::cycleAngleMode()
+{
+    switch (angleMode)
+    {
+        case AngleMode::Degrees:
+            angleMode = AngleMode::Radians;
+            break;
+
+        case AngleMode::Radians:
+            angleMode = AngleMode::Gradians;
+            break;
+
+        case AngleMode::Gradians:
+            angleMode = AngleMode::Degrees;
+            break;
+    }
+}
+
+/*
+ * Returns the angle mode.
+ *
+ * Returns: Current angle mode.
+ */
+AngleMode Calculator::getAngleMode() const
+{
+    return angleMode;
+}
+
+/*
+ * Returns the short name of the angle mode.
+ *
+ * Returns: "DEG", "RAD" or "GRAD".
+ */
+std::string Calculator::getAngleModeText() const
+{
+    switch (angleMode)
+    {
+        case AngleMode::Degrees:
+
+            return "DEG";
+
+        case AngleMode::Radians:
+
+            return "RAD";
+
+        case AngleMode::Gradians:
+
+            return "GRAD";
+    }
+
+    return "";
+}
+
+/*
+ * Toggles fixed / scientific (F-E) display notation.
+ */
+void Calculator::toggleScientificNotation()
+{
+    scientificNotation = !scientificNotation;
+}
+
+/*
+ * Tells whether results are displayed in scientific notation.
+ *
+ * Returns: True for scientific notation.
+ */
+bool Calculator::isScientificNotation() const
+{
+    return scientificNotation;
 }
