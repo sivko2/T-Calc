@@ -5,6 +5,8 @@ T-Calc is a full screen standard and scientific calculator for the Linux termina
 It runs on any Linux system, with Debian as the primary target. It has no external
 library dependencies: the terminal is driven directly with ANSI escape sequences.
 
+![T-Clock screenshot](screen.png)
+
 ## Features
 
 - Uses its own (alternate) screen; the original terminal content is restored on exit
