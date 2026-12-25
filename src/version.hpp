@@ -10,10 +10,10 @@
 #define APP_VERSION_MAJOR 0
 
 // Minor version number
-#define APP_VERSION_MINOR 1
+#define APP_VERSION_MINOR 2
 
 // Copyright holder
-#define APP_COPYRIGHT "Pronic Apps, Roman Verhocvsek s.p."
+#define APP_COPYRIGHT "Pronic Apps, Roman Verhovsek s.p."
 
 /*
  * Returns the build number assigned by the build system.
@@ -25,7 +25,7 @@ int getBuildNumber();
 /*
  * Returns the full version string in format v<MAJOR>.<MINOR>-b<BUILD>.
  *
- * Returns: Version string, e.g. "v0.1-b1".
+ * Returns: Version string, e.g. "v0.2-b1".
  */
 std::string getVersionString();
 

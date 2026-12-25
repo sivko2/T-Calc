@@ -38,7 +38,48 @@ enum class Action
     Reciprocal,      // 1/x
     LeftParen,       // (
     RightParen,      // )
-    Percent          // %
+    Percent,         // %
+    Shift,           // SHIFT (selects the second function of a key)
+    AngleMode,       // DRG: switch between degrees, radians and gradians
+    FixedExponent,   // F-E: switch between fixed and scientific notation
+    MemoryStore,     // MS
+    MemoryClear,     // MC
+    MemoryAdd,       // M+
+    MemorySubtract,  // M-
+    MemoryRecall,    // MR
+    Random,          // RND: random number from 0 to 1
+    Pi,              // Constant pi
+    Euler,           // Constant e
+    Sin,             // Sine
+    ArcSin,          // Inverse sine
+    Cos,             // Cosine
+    ArcCos,          // Inverse cosine
+    Tan,             // Tangent
+    ArcTan,          // Inverse tangent
+    Sinh,            // Hyperbolic sine
+    ArcSinh,         // Inverse hyperbolic sine
+    Cosh,            // Hyperbolic cosine
+    ArcCosh,         // Inverse hyperbolic cosine
+    Tanh,            // Hyperbolic tangent
+    ArcTanh,         // Inverse hyperbolic tangent
+    Power,           // x to the power of y
+    Root,            // y-th root of x
+    Cube,            // x³
+    CubeRoot,        // Cube root
+    Factorial,       // n!
+    Abs,             // Absolute value
+    Log10,           // Common logarithm
+    Pow10,           // 10 to the power of x
+    Ln,              // Natural logarithm
+    Exp,             // e to the power of x
+    Log2,            // Binary logarithm
+    Pow2,            // 2 to the power of x
+    Modulo,          // Remainder of division
+    Exponent,        // EXP: enter exponent of the number (x·10ⁿ)
+    Permutation,     // nPr
+    Combination,     // nCr
+    Floor,           // Round down
+    Ceil             // Round up
 };
 
 // Visual group of a calculator button (selects its colors)
@@ -48,18 +89,24 @@ enum class ButtonKind
     Operator,        // Binary operators
     Function,        // Unary functions and parentheses
     Clear,           // CE, C and backspace
-    Equals           // Equals button
+    Equals,          // Equals button
+    Scientific,      // Scientific functions
+    Memory,          // Memory, angle mode and notation keys
+    Shift            // SHIFT key
 };
 
 // Static definition of one calculator button
 struct ButtonDef
 {
-    const char *label_ptr;   // Button caption (UTF-8)
-    Action action;           // Action triggered by the button
-    ButtonKind kind;         // Visual group
-    int row;                 // Grid row
-    int column;              // Grid column
-    int span;                // Number of grid columns occupied
+    const char *label_ptr;       // Button caption (UTF-8)
+    Action action;               // Action triggered by the button
+    const char *shiftLabel_ptr;  // Caption of the second function (nullptr when there is none)
+    Action shiftAction;          // Action triggered while SHIFT is active (Action::None when there is none)
+    ButtonKind kind;             // Visual group
+    bool scientific;             // True for buttons of the scientific panel
+    int row;                     // Grid row
+    int column;                  // Grid column inside its panel
+    int span;                    // Number of grid columns occupied
 };
 
 // Rectangle on screen
@@ -133,6 +180,21 @@ private:
     void drawDialog();
 
     /*
+     * Draws the status indicators (angle mode, SHIFT, memory, notation) on the display border.
+     */
+    void drawStatus();
+
+    /*
+     * Scrolls the help dialog.
+     *
+     * Parameters:
+     * - delta: Number of lines to scroll (negative scrolls up).
+     *
+     * Returns: True if the scroll position changed.
+     */
+    bool scrollHelp(int delta);
+
+    /*
      * Handles one input event.
      *
      * Parameters:
@@ -171,6 +233,16 @@ private:
     void performAction(Action action);
 
     /*
+     * Returns the action of a key with SHIFT applied: the second function when SHIFT is active.
+     *
+     * Parameters:
+     * - action: Primary action of the key.
+     *
+     * Returns: Action to perform.
+     */
+    Action applyShift(Action action) const;
+
+    /*
      * Opens a dialog.
      *
      * Parameters:
@@ -184,6 +256,10 @@ private:
     DialogType dialog;                   // Open dialog
     bool running;                        // False when the application must exit
     bool tooSmall;                       // True when the terminal is too small for the calculator
+    bool showScientific;                 // True when the scientific panel fits on the screen
+    bool shiftActive;                    // True when SHIFT is active (next key uses its second function)
+    int helpScroll;                      // First visible line of the help dialog
+    int helpMaxScroll;                   // Largest valid value of helpScroll
     int buttonHeight;                    // Height of one button in rows
     Rect displayRect;                    // Calculator display area
     std::vector<Rect> buttonRects;       // Screen areas of buttons (same order as button table)

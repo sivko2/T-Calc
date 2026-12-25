@@ -18,7 +18,7 @@ int getBuildNumber()
 /*
  * Returns the full version string in format v<MAJOR>.<MINOR>-b<BUILD>.
  *
- * Returns: Version string, e.g. "v0.1-b1".
+ * Returns: Version string, e.g. "v0.2-b1".
  */
 std::string getVersionString()
 {

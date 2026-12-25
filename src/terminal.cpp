@@ -441,15 +441,24 @@ Terminal::ParseResult Terminal::parseSequence(InputEvent &event, size_t &consume
                 return ParseResult::Ignored;
             }
 
-            if ((code & 64) != 0)
-            {
-                // Mouse wheel is not used
-                return ParseResult::Ignored;
-            }
-
             event.type = EventType::Mouse;
             event.x = column - 1;
             event.y = row - 1;
+
+            if ((code & 64) != 0)
+            {
+                // Mouse wheel: button 0 scrolls up, button 1 scrolls down
+                if (buffer[end] != 'M')
+                {
+                    return ParseResult::Ignored;
+                }
+
+                event.wheel = (code & 1) != 0 ? 1 : -1;
+                event.button = 3;
+
+                return ParseResult::Event;
+            }
+
             event.button = code & 3;
             event.motion = (code & 32) != 0;
             event.pressed = buffer[end] == 'M';
@@ -511,10 +520,38 @@ Terminal::ParseResult Terminal::parseSequence(InputEvent &event, size_t &consume
                 event.key = TK_LEFT;
                 break;
 
+            case 'Z':
+                event.key = TK_BACKTAB;
+                break;
+
+            case 'H':
+                event.key = TK_HOME;
+                break;
+
+            case 'F':
+                event.key = TK_END;
+                break;
+
             case '~':
-                if (parameter == 3)
+                if (parameter == 1 || parameter == 7)
+                {
+                    event.key = TK_HOME;
+                }
+                else if (parameter == 4 || parameter == 8)
+                {
+                    event.key = TK_END;
+                }
+                else if (parameter == 3)
                 {
                     event.key = TK_DELETE;
+                }
+                else if (parameter == 5)
+                {
+                    event.key = TK_PAGE_UP;
+                }
+                else if (parameter == 6)
+                {
+                    event.key = TK_PAGE_DOWN;
                 }
                 else if (parameter == 19)
                 {
@@ -573,6 +610,14 @@ Terminal::ParseResult Terminal::parseSequence(InputEvent &event, size_t &consume
 
             case 'D':
                 event.key = TK_LEFT;
+                break;
+
+            case 'H':
+                event.key = TK_HOME;
+                break;
+
+            case 'F':
+                event.key = TK_END;
                 break;
 
             default:
